@@ -21,6 +21,80 @@ However, if you'd like to publish your site to the world, you need a way to host
 > [!note] Builds fail on broken plugins
 > Hosted builds run with the `CI` environment variable set, so a plugin that fails to load or needs a newer Quartz fails the deploy instead of publishing a site with a missing feature. Run `npx quartz plugin doctor` locally to find the cause, or set `QUARTZ_ALLOW_BROKEN_PLUGINS=1` / `QUARTZ_ALLOW_INCOMPATIBLE_PLUGINS=1` in the build environment to deploy anyway. See [[troubleshooting#Reading build output]].
 
+## Cloudflare Workers
+
+You can deploy Quartz as static assets on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/) using the [`cf` CLI](https://developers.cloudflare.com/cf/) or automatic Git deployments via [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/).
+
+### Using the Cloudflare CLI
+
+1. Install the `cf` CLI globally (or run commands with `npx cf`):
+
+   ```shell
+   npm install --global cf
+   ```
+
+2. Build your Quartz site so the `public` output directory exists, then run `cf init .` to auto-configure the project:
+
+   ```shell
+   npx quartz plugin install && npx quartz build
+   cf init .
+   ```
+
+   `cf init .` detects the `public` directory, generates [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) and `wrangler.config.ts`, installs the required dev dependencies, and adds `dev` and `deploy` scripts to `package.json`.
+
+3. Preview locally with `cf dev`, then sign in and deploy:
+
+   ```shell
+   cf auth login
+   cf deploy
+   ```
+
+   Whenever you update your notes, run `npx quartz build` before running `cf deploy`.
+
+> [!tip] Quick direct deploy
+> You can also deploy the built `public` directory directly without generating project files first: `npx cf deploy ./public`.
+
+Workers handles Quartz's clean URLs and trailing slashes automatically (`auto-trailing-slash`). To serve Quartz's custom `public/404.html` page on missing routes, add `assets.notFoundHandling` to `cloudflare.config.ts`:
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config"
+
+export default defineConfig({
+  worker: {
+    name: "my-quartz-site",
+    compatibilityDate: "2026-11-27",
+    assets: {
+      notFoundHandling: "404-page",
+    },
+  },
+})
+```
+
+### Using Workers Builds (Git integration)
+
+1. Log in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and select your account.
+2. In Account Home, select **Compute (Workers)** > **Workers & Pages** > **Create application**, choose your Git provider (GitHub or GitLab), and select your Quartz repository.
+3. Configure the build settings:
+
+| Configuration option | Value                                           |
+| -------------------- | ----------------------------------------------- |
+| Production branch    | `v5`                                            |
+| Build command        | `npx quartz plugin install && npx quartz build` |
+| Deploy command       | `npx cf deploy ./public`                        |
+
+> [!note]
+> If you ran `cf init .` locally and committed `cloudflare.config.ts`, `wrangler.config.ts`, and `package.json`, you can use `npx cf deploy` as the deploy command (and `npx cf previews deploy` for branch previews). Otherwise, install `cf` as a dev dependency (`npm install --save-dev cf`) so Workers Builds uses a pinned CLI version. Make sure the Worker name in the Cloudflare dashboard matches `worker.name` in `cloudflare.config.ts` (or your `package.json` name if you don't have a config file).
+
+Press "Save and deploy" and Cloudflare will deploy your site to a `*.workers.dev` subdomain. Every time you sync your Quartz changes to GitHub, your site will be updated automatically.
+
+To add a custom domain, check out [Cloudflare's Custom Domains documentation](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+
+> [!warning]
+> Workers Builds performs a shallow clone by default, so if you rely on `git` for timestamps, it is recommended that you add `git fetch --unshallow &&` to the beginning of the build command (e.g., `git fetch --unshallow && npx quartz plugin install && npx quartz build`).
+
+> [!note]
+> For more detailed CI/CD configuration including caching and plugin management, see [[migrating#Updating Your CI/CD|the migration guide]].
+
 ## Cloudflare Pages
 
 1. Log in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and select your account.
@@ -126,7 +200,7 @@ Then:
 > You can do this by going to your Settings page on your GitHub fork and going to the Environments tab and pressing the trash icon. The GitHub action will recreate the environment for you correctly the next time you sync your Quartz.
 
 > [!info]
-> Quartz generates files in the format of `file.html` instead of `file/index.html` which means the trailing slashes for _non-folder paths_ are dropped. As GitHub pages does not do this redirect, this may cause existing links to your site that use trailing slashes to break. If not breaking existing links is important to you (e.g. you are migrating from Quartz 3), consider using [[#Cloudflare Pages]].
+> Quartz generates files in the format of `file.html` instead of `file/index.html` which means the trailing slashes for _non-folder paths_ are dropped. As GitHub pages does not do this redirect, this may cause existing links to your site that use trailing slashes to break. If not breaking existing links is important to you (e.g. you are migrating from Quartz 3), consider using [[#Cloudflare Workers]] or [[#Cloudflare Pages]].
 
 ### Custom Domain
 
@@ -328,7 +402,7 @@ example.com {
 
 Quartz emits CSS and JS files with content hashes in their filenames (e.g. `index-a3f2c1b.css`, `component-7d4e2f.css`). Since the filename changes whenever the content changes, these files can be cached indefinitely. HTML files should not be cached long-term since they reference the hashed filenames and need to stay fresh.
 
-### Cloudflare Pages / Vercel / Netlify
+### Cloudflare Workers / Cloudflare Pages / Vercel / Netlify
 
 These platforms handle caching automatically. No configuration is needed — hashed assets will be served with appropriate cache headers out of the box.
 
